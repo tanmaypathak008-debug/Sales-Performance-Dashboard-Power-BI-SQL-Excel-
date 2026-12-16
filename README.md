@@ -76,6 +76,3 @@ SQL (MySQL), Power BI (Power Query M, DAX), Excel, Python (Pandas, openpyxl, Mat
 
 ## Credits
 Data: Olist, Brazilian E-Commerce Public Dataset (CC BY-NC-SA 4.0).
-
-## Author
-Your Name · [LinkedIn](https://linkedin.com/in/your-profile) · [GitHub](https://github.com/your-username)
