@@ -1,0 +1,132 @@
+// =====================================================================
+// DAX MEASURES  -  Sales Performance Dashboard   (28 measures)
+// Put them in a separate table named "_Measures" (Enter data > blank table).
+// "Revenue" = item price on DELIVERED orders, freight excluded.
+// "Margin after freight" is a PROXY: the dataset has no product cost (COGS).
+// =====================================================================
+
+// ---------- 1. Core KPIs ----------
+Total Revenue =
+CALCULATE ( SUM ( fact_sales[revenue] ), fact_sales[order_status] = "delivered" )
+
+Orders =
+CALCULATE ( DISTINCTCOUNT ( fact_sales[order_id] ), fact_sales[order_status] = "delivered" )
+
+Items Sold =
+CALCULATE ( COUNTROWS ( fact_sales ), fact_sales[order_status] = "delivered" )
+
+Customers =
+CALCULATE ( DISTINCTCOUNT ( fact_sales[customer_unique_id] ), fact_sales[order_status] = "delivered" )
+
+Average Order Value =
+DIVIDE ( [Total Revenue], [Orders] )
+
+Revenue per Customer =
+DIVIDE ( [Total Revenue], [Customers] )
+
+// ---------- 2. Margin (freight-based proxy) ----------
+Freight Cost =
+CALCULATE ( SUM ( fact_sales[freight] ), fact_sales[order_status] = "delivered" )
+
+Net Revenue After Freight =
+[Total Revenue] - [Freight Cost]
+
+Margin After Freight % =
+DIVIDE ( [Net Revenue After Freight], [Total Revenue] )
+
+// ---------- 3. Time intelligence ----------
+Revenue LY =
+CALCULATE ( [Total Revenue], SAMEPERIODLASTYEAR ( dim_date[date] ) )
+
+Revenue YoY % =
+VAR _ly = [Revenue LY]
+RETURN IF ( NOT ISBLANK ( _ly ), DIVIDE ( [Total Revenue] - _ly, _ly ) )
+
+Revenue PM =
+CALCULATE ( [Total Revenue], DATEADD ( dim_date[date], -1, MONTH ) )
+
+Revenue MoM % =
+VAR _pm = [Revenue PM]
+RETURN IF ( NOT ISBLANK ( _pm ), DIVIDE ( [Total Revenue] - _pm, _pm ) )
+
+Revenue PQ =
+CALCULATE ( [Total Revenue], DATEADD ( dim_date[date], -1, QUARTER ) )
+
+Revenue QoQ % =
+VAR _pq = [Revenue PQ]
+RETURN IF ( NOT ISBLANK ( _pq ), DIVIDE ( [Total Revenue] - _pq, _pq ) )
+
+Revenue 3M Moving Avg =
+DIVIDE (
+    CALCULATE ( [Total Revenue], DATESINPERIOD ( dim_date[date], MAX ( dim_date[date] ), -3, MONTH ) ),
+    3
+)
+
+Revenue YTD =
+TOTALYTD ( [Total Revenue], dim_date[date] )
+
+// ---------- 4. Regional performance ----------
+Revenue Share % =
+DIVIDE ( [Total Revenue], CALCULATE ( [Total Revenue], ALL ( dim_geography ) ) )
+
+Region Revenue Rank =
+RANKX ( ALL ( dim_geography[region] ), [Total Revenue], , DESC, DENSE )
+
+// ---------- 5. Regional drop alerts ----------
+// Flags any region/quarter where revenue fell 10% or more versus the prior quarter
+Revenue Drop Flag =
+IF ( [Revenue QoQ %] <= -0.10, "Drop of 10%+ vs prior quarter", BLANK () )
+
+Largest Regional Decline % =
+MINX ( VALUES ( dim_geography[region] ), [Revenue QoQ %] )
+
+Region With Largest Decline =
+MINX ( TOPN ( 1, VALUES ( dim_geography[region] ), [Revenue QoQ %], ASC ), dim_geography[region] )
+
+Decline Callout Text =
+VAR _pct = [Largest Regional Decline %]
+RETURN IF ( _pct < 0, [Region With Largest Decline] & ": " & FORMAT ( _pct, "0.0%" ) & " vs prior quarter" )
+
+QoQ Color =
+IF ( [Revenue QoQ %] <= -0.10, "#C0392B", IF ( [Revenue QoQ %] < 0, "#E9A23B", "#2A9D8F" ) )   // use in Conditional formatting > Field value
+
+// ---------- 6. Operations ----------
+Late Delivery % =
+DIVIDE (
+    CALCULATE ( DISTINCTCOUNT ( fact_sales[order_id] ), fact_sales[order_status] = "delivered", fact_sales[is_late] = 1 ),
+    CALCULATE ( DISTINCTCOUNT ( fact_sales[order_id] ), fact_sales[order_status] = "delivered", NOT ISBLANK ( fact_sales[is_late] ) )
+)
+
+Avg Delivery Days =
+AVERAGEX (
+    SUMMARIZE (
+        FILTER ( fact_sales, fact_sales[order_status] = "delivered" && NOT ISBLANK ( fact_sales[delivery_days] ) ),
+        fact_sales[order_id],
+        "d", MAX ( fact_sales[delivery_days] )
+    ),
+    [d]
+)
+
+Cancellation Rate % =
+DIVIDE (
+    CALCULATE ( DISTINCTCOUNT ( fact_sales[order_id] ), fact_sales[order_status] = "canceled" ),
+    DISTINCTCOUNT ( fact_sales[order_id] )
+)
+
+Repeat Customer % =
+DIVIDE (
+    COUNTROWS (
+        FILTER (
+            VALUES ( fact_sales[customer_unique_id] ),
+            CALCULATE ( DISTINCTCOUNT ( fact_sales[order_id] ), fact_sales[order_status] = "delivered" ) > 1
+        )
+    ),
+    [Customers]
+)
+
+// =====================================================================
+// EXPECTED VALUES with no filters (cross-check against sql/kpi_results.txt)
+//   Total Revenue 13,221,498.11 | Orders 96,478 | Items 110,197 | Customers 93,358
+//   Average Order Value 137.04  | Freight 2,198,275.64 | Margin After Freight 83.37%
+//   Late Delivery % 8.11%       | Avg Delivery Days 12.5 | Cancellation Rate 0.47%
+// =====================================================================
